@@ -6,6 +6,7 @@ export default function Nav({ name, role }: { name: string; role: string }) {
       <div className="flex gap-4">
         <Link href="/">Home</Link>
         <Link href="/events">Events</Link>
+        <Link href="/tasks">Tasks</Link>
       </div>
       <div className="flex items-center gap-3 text-sm">
         <span>
