@@ -173,7 +173,8 @@ begin
   end if;
 
   if new.role is distinct from old.role
-     and public.current_user_role() is distinct from 'admin'::public.user_role then
+   and auth.uid() is not null
+   and public.current_user_role() is distinct from 'admin'::public.user_role then
     raise exception 'only admins can change roles';
   end if;
 
