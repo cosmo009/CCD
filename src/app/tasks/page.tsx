@@ -51,7 +51,7 @@ function TaskCard({
   const eventTitle = t.event_id ? eventTitles.get(t.event_id) : null;
 
   return (
-    <li className="space-y-1 rounded-lg border p-4">
+    <li className="card space-y-1">
       <div className="flex items-start justify-between gap-3">
         <h3 className={t.status === "done" ? "font-medium line-through" : "font-medium"}>
           {t.title}
@@ -110,13 +110,16 @@ export default async function TasksPage({
       "id, title, description, assigned_to, due_date, status, event_id, visibility"
     )
     .order("due_date", { ascending: true, nullsFirst: false });
-  const { data } = mine ? await base.eq("assigned_to", profile.id) : await base;
-  const tasks = (data ?? []) as TaskRow[];
 
-  const { data: people } = await supabase
-    .from("profiles")
-    .select("id, full_name");
-  const { data: events } = await supabase.from("events").select("id, title");
+  const [tasksRes, peopleRes, eventsRes] = await Promise.all([
+    mine ? base.eq("assigned_to", profile.id) : base,
+    supabase.from("profiles").select("id, full_name"),
+    supabase.from("events").select("id, title"),
+  ]);
+  const tasks = (tasksRes.data ?? []) as TaskRow[];
+  const people = peopleRes.data;
+  const events = eventsRes.data;
+
 
   const names = new Map<string, string>(
     (people ?? []).map((p) => [p.id as string, p.full_name as string])
@@ -141,7 +144,7 @@ export default async function TasksPage({
           {staff && (
             <Link
               href="/tasks/new"
-              className="rounded-lg bg-black px-4 py-2 text-white"
+              className="btn btn-primary"
             >
               New task
             </Link>

@@ -20,9 +20,23 @@ export async function GET(request: Request) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user || !isAllowedEmail(user.email)) {
+  if (!user) {
     await supabase.auth.signOut();
     return NextResponse.redirect(`${origin}/login?error=domain`);
+  }
+
+  // College-domain accounts pass. Anyone else must have a profile, which the
+  // database only creates for emails on the admin's invite list.
+  if (!isAllowedEmail(user.email)) {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (!profile) {
+      await supabase.auth.signOut();
+      return NextResponse.redirect(`${origin}/login?error=domain`);
+    }
   }
 
   return NextResponse.redirect(`${origin}/`);
