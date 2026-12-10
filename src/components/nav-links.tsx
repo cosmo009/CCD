@@ -8,6 +8,7 @@ export default function NavLinks({ isAdmin }: { isAdmin: boolean }) {
   const links = [
     { href: "/", label: "Home" },
     { href: "/events", label: "Events" },
+    { href: "/calendar", label: "Calendar" },
     { href: "/tasks", label: "Tasks" },
     ...(isAdmin ? [{ href: "/admin/access", label: "Access" }] : []),
   ];

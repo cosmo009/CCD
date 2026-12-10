@@ -2,7 +2,7 @@ import Link from "next/link";
 import Nav from "@/components/nav";
 import { createClient } from "@/lib/supabase/server";
 import { requireProfile, isStaff } from "@/lib/auth/session";
-import { formatRange } from "@/lib/events";
+import { whenLabel } from "@/lib/events";
 import { todayIST, formatDue } from "@/lib/tasks";
 import Brand from "@/components/brand";
 import Image from "next/image";
@@ -111,15 +111,19 @@ function Stat({
 async function Dashboard() {
   const { supabase, profile } = await requireProfile();
   const staff = isStaff(profile.role);
-  const nowIso = new Date().toISOString();
   const today = todayIST();
 
   const [eventsRes, tasksRes, overdueRes] = await Promise.all([
-    supabase
+      supabase
       .from("events")
-      .select("id, title, start_time, end_time, location", { count: "exact" })
-      .gte("end_time", nowIso)
-      .order("start_time", { ascending: true })
+      .select(
+        "id, title, start_date, end_date, start_time, end_time, location",
+        { count: "exact" }
+      )
+      .gte("end_date", today)
+      .eq("is_cancelled", false)
+      .order("start_date", { ascending: true })
+      .order("start_time", { ascending: true, nullsFirst: false })
       .limit(5),
     supabase
       .from("tasks")
@@ -201,7 +205,7 @@ async function Dashboard() {
                 <li key={e.id} className="py-2">
                   <p className="font-medium">{e.title}</p>
                   <p className="text-sm text-slate-600">
-                    {formatRange(e.start_time, e.end_time)}
+                    {whenLabel(e)}
                   </p>
                   {e.location && (
                     <p className="text-sm text-slate-500">{e.location}</p>

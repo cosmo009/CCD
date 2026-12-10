@@ -1,9 +1,9 @@
-import { shortDate } from "@/lib/tasks";
+import { shortDateKey } from "@/lib/tasks";
 
 type Props = {
   action: (formData: FormData) => void | Promise<void>;
   people: { id: string; full_name: string }[];
-  events: { id: string; title: string; start_time: string }[];
+  events: { id: string; title: string; start_time: string | null }[];
   submitLabel: string;
   error?: string;
   task?: {
@@ -95,7 +95,7 @@ export default function TaskForm({
           <option value="">None</option>
           {events.map((e) => (
             <option key={e.id} value={e.id}>
-              {e.title} ({shortDate(e.start_time)})
+              {e.title}{e.start_date ? (${shortDateKey(e.start_date)}) : ""}
             </option>
           ))}
         </select>

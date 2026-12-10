@@ -26,3 +26,11 @@ export function shortDate(iso: string) {
     month: "short",
   }).format(new Date(iso));
 }
+
+export function shortDateKey(d: string) {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(`${d}T00:00:00Z`));
+}
