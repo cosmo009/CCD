@@ -7,56 +7,124 @@ import {
   addMonths,
   monthGrid,
   keysBetween,
-  istDateKey,
-  timeFmt,
   monthLabel,
   dayLabel,
 } from "@/lib/calendar";
-
-type Item = {
-  id: string;
-  kind: "event" | "task";
-  title: string;
-  href: string;
-  time?: string;
-  done?: boolean;
-};
+import { eventTone, fmtClock, CATEGORY_LABEL } from "@/lib/events";
 
 type EventRow = {
   id: string;
   title: string;
-  start_time: string;
-  end_time: string;
+  start_date: string;
+  end_date: string;
+  start_time: string | null;
+  category: string;
+  is_cancelled: boolean;
 };
-
-type TaskRow = {
+type UndatedRow = {
   id: string;
   title: string;
-  due_date: string;
-  status: string;
+  category: string;
+  is_cancelled: boolean;
+};
+type TaskRow = { id: string; title: string; due_date: string; status: string };
+
+type Seg = {
+  key: string;
+  kind: "event" | "task";
+  title: string;
+  href: string;
+  tone: string;
+  strike: boolean;
+  time?: string;
+  startCol: number;
+  span: number;
+  contLeft: boolean;
+  contRight: boolean;
+  lane: number;
 };
 
+const MAX_LANES = 4;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const TASK_TONE = "border-dashed border-slate-400 bg-white text-slate-700";
 
-function Chip({ item }: { item: Item }) {
-  const tone =
-    item.kind === "event"
-      ? "bg-indigo-50 text-indigo-800"
-      : "bg-amber-50 text-amber-800";
-  const label = `${
-    item.kind === "task" ? "Task: " : item.time ? `${item.time} ` : ""
-  }${item.title}`;
-  return (
-    <Link
-      href={item.href}
-      title={label}
-      className={`block truncate rounded px-1.5 py-0.5 text-xs ${tone} ${
-        item.done ? "line-through opacity-60" : ""
-      }`}
-    >
-      {label}
-    </Link>
+function buildWeek(
+  week: string[],
+  events: EventRow[],
+  tasks: TaskRow[],
+  staff: boolean
+) {
+  const w0 = week[0];
+  const w6 = week[6];
+  const segs: Seg[] = [];
+
+  for (const e of events) {
+    if (e.start_date > w6 || e.end_date < w0) continue;
+    const segStart = e.start_date > w0 ? e.start_date : w0;
+    const segEnd = e.end_date < w6 ? e.end_date : w6;
+    const startCol = week.indexOf(segStart);
+    const endCol = week.indexOf(segEnd);
+    segs.push({
+      key: `e-${e.id}-${w0}`,
+      kind: "event",
+      title: e.title,
+      href: staff ? `/events/${e.id}/edit` : "/events",
+      tone: eventTone(e.category, e.is_cancelled),
+      strike: e.is_cancelled,
+      time:
+        e.start_date === segStart && e.start_time
+          ? fmtClock(e.start_time)
+          : undefined,
+      startCol,
+      span: endCol - startCol + 1,
+      contLeft: e.start_date < w0,
+      contRight: e.end_date > w6,
+      lane: 0,
+    });
+  }
+
+  for (const t of tasks) {
+    if (t.due_date < w0 || t.due_date > w6) continue;
+    segs.push({
+      key: `t-${t.id}`,
+      kind: "task",
+      title: t.title,
+      href: staff ? `/tasks/${t.id}/edit` : "/tasks",
+      tone: TASK_TONE,
+      strike: t.status === "done",
+      startCol: week.indexOf(t.due_date),
+      span: 1,
+      contLeft: false,
+      contRight: false,
+      lane: 0,
+    });
+  }
+
+  segs.sort(
+    (a, b) =>
+      a.startCol - b.startCol ||
+      b.span - a.span ||
+      (a.kind === b.kind ? 0 : a.kind === "event" ? -1 : 1)
   );
+
+  const laneEnds: number[] = [];
+  for (const s of segs) {
+    let lane = laneEnds.findIndex((end) => end < s.startCol);
+    if (lane === -1) {
+      lane = laneEnds.length;
+      laneEnds.push(0);
+    }
+    laneEnds[lane] = s.startCol + s.span - 1;
+    s.lane = lane;
+  }
+
+  const hidden: number[] = [0, 0, 0, 0, 0, 0, 0];
+  for (const s of segs) {
+    if (s.lane >= MAX_LANES) {
+      for (let c = s.startCol; c < s.startCol + s.span; c++) hidden[c]++;
+    }
+  }
+  return { segs: segs.filter((s) => s.lane < MAX_LANES), hidden };
 }
 
 export default async function CalendarPage({
@@ -74,18 +142,20 @@ export default async function CalendarPage({
   const firstKey = days[0];
   const lastKey = days[days.length - 1];
 
-  const gridStartIso = new Date(`${firstKey}T00:00:00+05:30`).toISOString();
-  const gridEndIso = new Date(
-    new Date(`${lastKey}T00:00:00+05:30`).getTime() + 86_400_000
-  ).toISOString();
-
-  const [eventsRes, tasksRes] = await Promise.all([
+  const [eventsRes, undatedRes, tasksRes] = await Promise.all([
     supabase
       .from("events")
-      .select("id, title, start_time, end_time")
-      .lt("start_time", gridEndIso)
-      .gte("end_time", gridStartIso)
-      .order("start_time", { ascending: true }),
+      .select("id, title, start_date, end_date, start_time, category, is_cancelled")
+      .not("start_date", "is", null)
+      .lte("start_date", lastKey)
+      .gte("end_date", firstKey)
+      .order("start_date", { ascending: true })
+      .order("start_time", { ascending: true, nullsFirst: false }),
+    supabase
+      .from("events")
+      .select("id, title, category, is_cancelled")
+      .is("start_date", null)
+      .order("created_at", { ascending: false }),
     supabase
       .from("tasks")
       .select("id, title, due_date, status")
@@ -95,49 +165,51 @@ export default async function CalendarPage({
   ]);
 
   const events = (eventsRes.data ?? []) as EventRow[];
+  const undated = (undatedRes.data ?? []) as UndatedRow[];
   const tasks = (tasksRes.data ?? []) as TaskRow[];
 
-  const inGrid = new Set(days);
-  const byDay = new Map<string, Item[]>();
-  const add = (key: string, item: Item) => {
-    if (!inGrid.has(key)) return;
-    const list = byDay.get(key) ?? [];
-    list.push(item);
-    byDay.set(key, list);
-  };
+  const weeks: string[][] = [];
+  for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7));
 
+  // Day-by-day list for phones.
+  type AgendaItem = {
+    id: string;
+    title: string;
+    href: string;
+    tone: string;
+    strike: boolean;
+    time?: string;
+    task?: boolean;
+  };
+  const byDay = new Map<string, AgendaItem[]>();
+  const push = (key: string, item: AgendaItem) => {
+    if (!key.startsWith(value)) return;
+    byDay.set(key, [...(byDay.get(key) ?? []), item]);
+  };
   for (const e of events) {
-    const start = new Date(e.start_time).getTime();
-    const end = new Date(e.end_time).getTime();
-    const startKey = istDateKey(e.start_time);
-    // An event ending exactly at midnight belongs to the previous day.
-    const endKey = istDateKey(
-      new Date(Math.max(end - 60_000, start)).toISOString()
-    );
-    keysBetween(startKey, endKey).forEach((key) =>
-      add(key, {
-        id: e.id,
-        kind: "event",
+    for (const key of keysBetween(e.start_date, e.end_date)) {
+      push(key, {
+        id: `e-${e.id}`,
         title: e.title,
         href: staff ? `/events/${e.id}/edit` : "/events",
-        time: key === startKey ? timeFmt.format(new Date(start)) : undefined,
-      })
-    );
+        tone: eventTone(e.category, e.is_cancelled),
+        strike: e.is_cancelled,
+        time:
+          key === e.start_date && e.start_time ? fmtClock(e.start_time) : undefined,
+      });
+    }
   }
-
   for (const t of tasks) {
-    add(t.due_date, {
-      id: t.id,
-      kind: "task",
+    push(t.due_date, {
+      id: `t-${t.id}`,
       title: t.title,
       href: staff ? `/tasks/${t.id}/edit` : "/tasks",
-      done: t.status === "done",
+      tone: TASK_TONE,
+      strike: t.status === "done",
+      task: true,
     });
   }
-
-  const agendaDays = days.filter(
-    (key) => key.startsWith(value) && (byDay.get(key)?.length ?? 0) > 0
-  );
+  const agendaDays = days.filter((k) => byDay.has(k));
 
   return (
     <>
@@ -148,34 +220,32 @@ export default async function CalendarPage({
             {monthLabel(value)}
           </h1>
           <div className="flex items-center gap-2">
-            <Link
-              href={`/calendar?m=${addMonths(value, -1)}`}
-              className="btn btn-secondary"
-            >
+            <Link href={`/calendar?m=${addMonths(value, -1)}`} className="btn btn-secondary">
               Prev
             </Link>
             <Link href="/calendar" className="btn btn-secondary">
               Today
             </Link>
-            <Link
-              href={`/calendar?m=${addMonths(value, 1)}`}
-              className="btn btn-secondary"
-            >
+            <Link href={`/calendar?m=${addMonths(value, 1)}`} className="btn btn-secondary">
               Next
             </Link>
+            {staff && (
+              <Link href="/events/new" className="btn btn-primary">
+                New event
+              </Link>
+            )}
           </div>
         </div>
 
-        <div className="flex gap-4 text-xs text-slate-600">
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded bg-indigo-200" /> Events
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded bg-amber-200" /> Task due dates
-          </span>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded bg-yellow-300" /> Online</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded bg-red-300" /> Offline</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded bg-blue-300" /> Training</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded bg-slate-300" /> Cancelled</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded border border-dashed border-slate-500" /> Task due</span>
         </div>
 
-        {/* Month grid (tablet and larger) */}
+        {/* Month grid with multi-day bars (tablet and larger) */}
         <div className="hidden overflow-hidden rounded-xl border bg-white sm:block">
           <div className="grid grid-cols-7 border-b bg-slate-50 text-center text-xs font-medium text-slate-500">
             {WEEKDAYS.map((d) => (
@@ -184,72 +254,136 @@ export default async function CalendarPage({
               </div>
             ))}
           </div>
-          <div className="grid grid-cols-7">
-            {days.map((key) => {
-              const items = byDay.get(key) ?? [];
-              const inMonth = key.startsWith(value);
-              const isToday = key === today;
-              return (
-                <div
-                  key={key}
-                  className={`min-h-28 border-b border-r p-1.5 ${
-                    inMonth ? "bg-white" : "bg-slate-50"
-                  }`}
-                >
-                  <div className="mb-1 flex justify-end">
-                    <span
-                      className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${
-                        isToday
-                          ? "bg-indigo-600 font-medium text-white"
-                          : inMonth
-                          ? "text-slate-700"
-                          : "text-slate-400"
+
+          {weeks.map((week) => {
+            const { segs, hidden } = buildWeek(week, events, tasks, staff);
+            return (
+              <div key={week[0]} className="relative border-b last:border-b-0">
+                <div className="absolute inset-0 grid grid-cols-7">
+                  {week.map((key) => (
+                    <div
+                      key={key}
+                      className={`border-r last:border-r-0 ${
+                        key.startsWith(value) ? "bg-white" : "bg-slate-50"
                       }`}
-                    >
-                      {Number(key.slice(8))}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    {items.slice(0, 3).map((item) => (
-                      <Chip key={`${item.kind}-${item.id}`} item={item} />
-                    ))}
-                    {items.length > 3 && (
-                      <p className="px-1 text-xs text-slate-500">
-                        +{items.length - 3} more
-                      </p>
-                    )}
-                  </div>
+                    />
+                  ))}
                 </div>
-              );
-            })}
-          </div>
+
+                <div
+                  className="relative grid min-h-28 grid-cols-7 content-start gap-y-0.5 pb-2 pt-1"
+                  style={{ gridAutoRows: "min-content" }}
+                >
+                  {week.map((key, i) => (
+                    <div
+                      key={key}
+                      style={{ gridColumn: i + 1, gridRow: 1 }}
+                      className="flex justify-end px-1.5 pb-0.5"
+                    >
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${
+                          key === today
+                            ? "bg-indigo-600 font-medium text-white"
+                            : key.startsWith(value)
+                            ? "text-slate-700"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        {Number(key.slice(8))}
+                      </span>
+                    </div>
+                  ))}
+
+                  {segs.map((s) => {
+                    const label = `${
+                      s.kind === "task" ? "Task: " : s.time ? `${s.time} ` : ""
+                    }${s.title}`;
+                    return (
+                      <Link
+                        key={s.key}
+                        href={s.href}
+                        title={label}
+                        style={{
+                          gridColumn: `${s.startCol + 1} / span ${s.span}`,
+                          gridRow: s.lane + 2,
+                        }}
+                        className={`truncate border px-1.5 py-0.5 text-xs ${s.tone} ${
+                          s.strike ? "line-through" : ""
+                        } ${s.contLeft ? "rounded-l-none border-l-0" : "ml-1 rounded-l"} ${
+                          s.contRight ? "rounded-r-none border-r-0" : "mr-1 rounded-r"
+                        }`}
+                      >
+                        {label}
+                      </Link>
+                    );
+                  })}
+
+                  {hidden.map((n, i) =>
+                    n > 0 ? (
+                      <div
+                        key={`more-${i}`}
+                        style={{ gridColumn: i + 1, gridRow: MAX_LANES + 2 }}
+                        className="px-2 text-xs text-slate-500"
+                      >
+                        +{n} more
+                      </div>
+                    ) : null
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         {/* Day-by-day list (phones) */}
         <div className="space-y-3 sm:hidden">
           {agendaDays.length === 0 && (
-            <p className="card text-sm text-slate-600">
-              Nothing scheduled this month.
-            </p>
+            <p className="card text-sm text-slate-600">Nothing scheduled this month.</p>
           )}
           {agendaDays.map((key) => (
             <section key={key} className="card space-y-2">
-              <h2
-                className={`text-sm font-semibold ${
-                  key === today ? "text-indigo-600" : ""
-                }`}
-              >
+              <h2 className={`text-sm font-semibold ${key === today ? "text-indigo-600" : ""}`}>
                 {dayLabel(key)}
                 {key === today ? " (today)" : ""}
               </h2>
               <div className="space-y-1">
                 {(byDay.get(key) ?? []).map((item) => (
-                  <Chip key={`${item.kind}-${item.id}`} item={item} />
+                  <Link
+                    key={item.id}
+                    href={item.href}
+                    className={`block truncate rounded border px-2 py-1 text-xs ${item.tone} ${
+                      item.strike ? "line-through" : ""
+                    }`}
+                  >
+                    {item.task ? "Task: " : item.time ? `${item.time} ` : ""}
+                    {item.title}
+                  </Link>
                 ))}
               </div>
             </section>
           ))}
         </div>
+
+        {undated.length > 0 && (
+          <section className="card space-y-2">
+            <h2 className="font-semibold">No date yet</h2>
+            <div className="flex flex-wrap gap-2">
+              {undated.map((e) => (
+                <Link
+                  key={e.id}
+                  href={staff ? `/events/${e.id}/edit` : "/events"}
+                  className={`rounded border px-2 py-1 text-xs ${eventTone(
+                    e.category,
+                    e.is_cancelled
+                  )} ${e.is_cancelled ? "line-through" : ""}`}
+                  title={CATEGORY_LABEL[e.category]}
+                >
+                  {e.title}
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
     </>
   );

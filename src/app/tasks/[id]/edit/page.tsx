@@ -34,8 +34,8 @@ export default async function EditTaskPage({
     .order("full_name");
   const { data: events } = await supabase
     .from("events")
-    .select("id, title, start_time")
-    .order("start_time", { ascending: false })
+    .select("id, title, start_date")
+    .order("start_date", { ascending: false, nullsFirst: false })
     .limit(100);
 
   return (
