@@ -109,11 +109,13 @@ function Stat({
 }
 
 async function Dashboard() {
-  const { supabase, profile } = await requireProfile();
-  const staff = isStaff(profile.role);
+  const supabase = await createClient();
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const userId = claimsData?.claims?.sub ?? "";
   const today = todayIST();
 
-  const [eventsRes, tasksRes, overdueRes] = await Promise.all([
+  const [{ profile }, eventsRes, tasksRes, overdueRes] = await Promise.all([
+    requireProfile(),
       supabase
       .from("events")
       .select(
@@ -128,18 +130,18 @@ async function Dashboard() {
     supabase
       .from("tasks")
       .select("id, title, due_date, status", { count: "exact" })
-      .eq("assigned_to", profile.id)
+      .eq("assigned_to", userId)
       .neq("status", "done")
       .order("due_date", { ascending: true, nullsFirst: false })
       .limit(5),
     supabase
       .from("tasks")
       .select("id", { count: "exact", head: true })
-      .eq("assigned_to", profile.id)
+      .eq("assigned_to", userId)
       .neq("status", "done")
       .lt("due_date", today),
   ]);
-
+  const staff = isStaff(profile.role);
   const events = eventsRes.data ?? [];
   const tasks = tasksRes.data ?? [];
 

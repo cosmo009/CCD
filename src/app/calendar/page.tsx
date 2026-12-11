@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Nav from "@/components/nav";
 import { requireProfile, isStaff } from "@/lib/auth/session";
+import { createClient } from "@/lib/supabase/server";
 import { todayIST } from "@/lib/tasks";
 import {
   parseMonth,
@@ -133,8 +134,7 @@ export default async function CalendarPage({
   searchParams: Promise<{ m?: string }>;
 }) {
   const { m } = await searchParams;
-  const { supabase, profile } = await requireProfile();
-  const staff = isStaff(profile.role);
+  const supabase = await createClient();
 
   const today = todayIST();
   const { value, year, month } = parseMonth(m, today);
@@ -142,7 +142,8 @@ export default async function CalendarPage({
   const firstKey = days[0];
   const lastKey = days[days.length - 1];
 
-  const [eventsRes, undatedRes, tasksRes] = await Promise.all([
+  const [auth, eventsRes, undatedRes, tasksRes] = await Promise.all([
+    requireProfile(),
     supabase
       .from("events")
       .select("id, title, start_date, end_date, start_time, category, is_cancelled")
@@ -163,6 +164,8 @@ export default async function CalendarPage({
       .lte("due_date", lastKey)
       .order("due_date", { ascending: true }),
   ]);
+  const { profile } = auth;
+  const staff = isStaff(profile.role);
 
   const events = (eventsRes.data ?? []) as EventRow[];
   const undated = (undatedRes.data ?? []) as UndatedRow[];

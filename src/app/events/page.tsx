@@ -1,3 +1,4 @@
+import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import Nav from "@/components/nav";
 import { requireProfile, isStaff } from "@/lib/auth/session";
@@ -148,17 +149,20 @@ function Section({
 }
 
 export default async function EventsPage() {
-  const { supabase, profile } = await requireProfile();
-  const staff = isStaff(profile.role);
+  const supabase = await createClient();
   const today = todayIST();
 
-  const { data } = await supabase
-    .from("events")
-    .select(
-      "id, title, description, location, visibility, category, is_cancelled, start_date, end_date, start_time, end_time, companies(name), event_contacts(*)"
-    )
-    .order("start_date", { ascending: true, nullsFirst: false })
-    .order("start_time", { ascending: true, nullsFirst: false });
+  const [{ profile }, { data }] = await Promise.all([
+    requireProfile(),
+    supabase
+      .from("events")
+      .select(
+        "id, title, description, location, visibility, category, is_cancelled, start_date, end_date, start_time, end_time, companies(name), event_contacts(*)"
+      )
+      .order("start_date", { ascending: true, nullsFirst: false })
+      .order("start_time", { ascending: true, nullsFirst: false }),
+  ]);
+  const staff = isStaff(profile.role);
 
   const rows = (data ?? []) as unknown as Row[];
   const dated = rows.filter((r) => r.start_date);
